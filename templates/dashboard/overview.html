@@ -10,7 +10,7 @@
   <header class="page-header">
     <div>
       <div class="eyebrow"><span class="status-dot {% if recent_events %}is-online{% else %}is-neutral{% endif %}" aria-hidden="true"></span>{% if selected_project %}{{ selected_project.name }}{% else %}All projects{% endif %}</div>
-      <h1>Good {% now "H" %}, {{ user.get_username }}</h1>
+      <h1>Welcome back, {{ user.get_username }}</h1>
       <p>Monitor event health, performance, and active alerts across your workspace.</p>
     </div>
     <div class="page-header__actions">
