@@ -1,11 +1,18 @@
+import logging
+
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.db import connections
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
+from redis import Redis
 
 from analytics.forms import AnalyticsFilterForm
 from analytics.services import dashboard_data, error_q, event_time_field, filter_events, owner_events
 from monitoring.models import Project
+
+logger = logging.getLogger(__name__)
 
 
 @login_required
@@ -50,7 +57,36 @@ def overview(request):
 
 @require_GET
 def health(request):
-    return JsonResponse({"status": "ok"})
+    checks = {}
+
+    try:
+        with connections["default"].cursor() as cursor:
+            cursor.execute("SELECT 1")
+        checks["database"] = "ok"
+    except Exception:
+        logger.exception("Health check failed: database is unavailable")
+        checks["database"] = "error"
+
+    if settings.REDIS_URL:
+        try:
+            Redis.from_url(
+                settings.REDIS_URL,
+                socket_connect_timeout=1,
+                socket_timeout=1,
+            ).ping()
+            checks["redis"] = "ok"
+        except Exception:
+            logger.exception("Health check failed: Redis is unavailable")
+            checks["redis"] = "error"
+    else:
+        checks["redis"] = "not_configured"
+
+    is_healthy = all(status != "error" for status in checks.values())
+    payload = {
+        "status": "ok" if is_healthy else "degraded",
+        "checks": checks,
+    }
+    return JsonResponse(payload, status=200 if is_healthy else 503)
 
 
 def error_403(request, exception=None):
