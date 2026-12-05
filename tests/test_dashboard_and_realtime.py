@@ -2,7 +2,8 @@ import json
 
 from channels.testing import WebsocketCommunicator
 from django.core.cache import cache
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
+from unittest.mock import patch
 from django.urls import reverse
 
 from monitoring.models import Event
@@ -28,7 +29,13 @@ class DashboardViewTests(TestCase):
 
         health = self.client.get(reverse("dashboard:health"))
         self.assertEqual(health.status_code, 200)
-        self.assertEqual(json.loads(health.content), {"status": "ok"})
+        self.assertEqual(
+            json.loads(health.content),
+            {
+                "status": "ok",
+                "checks": {"database": "ok", "redis": "not_configured"},
+            },
+        )
 
     def test_overview_excludes_other_users_projects(self):
         stranger_project = create_project(self.stranger, "Hidden project")
@@ -49,6 +56,33 @@ class DashboardViewTests(TestCase):
     def test_health_is_public(self):
         response = self.client.get(reverse("dashboard:health"))
         self.assertEqual(response.status_code, 200)
+
+    def test_health_returns_503_when_database_is_unavailable(self):
+        with patch("dashboard.views.connections") as mocked_connections:
+            mocked_connections.__getitem__.return_value.cursor.side_effect = (
+                RuntimeError("database unavailable")
+            )
+            response = self.client.get(reverse("dashboard:health"))
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content)["status"], "degraded")
+        self.assertEqual(
+            json.loads(response.content)["checks"]["database"], "error"
+        )
+
+    @override_settings(REDIS_URL="redis://localhost:6379/0")
+    def test_health_returns_503_when_redis_is_unavailable(self):
+        with patch("dashboard.views.Redis.from_url") as redis_from_url:
+            redis_from_url.return_value.ping.side_effect = (
+                RuntimeError("redis unavailable")
+            )
+            response = self.client.get(reverse("dashboard:health"))
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content)["status"], "degraded")
+        self.assertEqual(
+            json.loads(response.content)["checks"]["redis"], "error"
+        )
 
     def test_error_pages_render(self):
         self.client.force_login(self.owner)
